@@ -32,6 +32,18 @@ nav{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:9px 0 calc(
 .many .score{font-size:36px}
 .many .btns{flex-basis:40px;margin-top:4px}
 .many .btns button{min-height:40px}
+.stats .card{flex:1 0 auto;min-height:0;gap:6px}
+.stats .top{flex:none;min-height:32px;container-type:normal}
+.stats .top .name{min-height:32px}
+.stats .btns{margin-top:0}
+.tiles{flex:1 0 auto;display:grid;grid-template-columns:repeat(12,1fr);grid-auto-rows:minmax(58px,1fr);gap:6px}
+.tile{container-type:size;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;padding:2px 4px;background:#14161c;border:3px solid transparent}
+.tile[aria-pressed=true]{border-color:var(--c);background:#343949}
+.tile small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:14px;text-transform:uppercase;color:#aeb4c4}
+.tile b{font-size:clamp(24px,min(58cqh,34cqw),120px);line-height:1.05;font-variant-numeric:tabular-nums}
+#statList button{display:block;width:100%;text-align:left;margin-bottom:6px}
+label{display:block;margin-bottom:4px;color:#aeb4c4}
+.note{font-size:14px;color:#aeb4c4;margin-bottom:8px}
 .empty{text-align:center;color:#9aa0b0;padding:64px 16px}
 dialog{margin:auto;width:min(92vw,400px);max-height:85vh;border:0;border-radius:20px;padding:18px;background:#1e212b;color:inherit}
 dialog::backdrop{background:#000a}
@@ -75,9 +87,21 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
 <dialog id="more"><form method="dialog">
   <h2>Game options</h2>
   <div class="row"><button type="button" id="mode"></button></div>
+  <h2 style="margin-top:18px">Stats</h2>
+  <div id="statList"></div>
+  <div class="row"><button type="button" id="addStat">+ Add stat</button></div>
   <h2 style="margin-top:18px">History</h2>
   <ul id="log"></ul>
   <div class="row"><button class="primary">Close</button></div>
+</form></dialog>
+
+<dialog id="stat"><form method="dialog">
+  <h2 id="statTitle"></h2>
+  <label for="statName">Name</label><input id="statName" maxlength="12" autocomplete="off">
+  <label for="statStart">Starting value</label><input id="statStart" type="number" inputmode="numeric">
+  <div class="note" id="statNote">A new starting value applies from the next New game.</div>
+  <div class="row"><button type="button" id="statRemove" class="danger">Remove</button><button type="button" id="statSave" class="primary">Save</button></div>
+  <div class="row"><button>Cancel</button></div>
 </form></dialog>
 
 <dialog id="msg"><form method="dialog">
@@ -99,18 +123,64 @@ function paint(){
   });
 }
 const KEY='scoretracker.v1';
-let s={players:[],log:[],low:false,first:null,next:1};
+let s={players:[],log:[],low:false,first:null,next:1,stats:[],start:0,nextStat:1};
 try{s=Object.assign(s,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
-let past=[],target=null,spin=null;
+let past=[],target=null,spin=null,editing=null;
+const sel={},MAX_STATS=8,ROWS={2:[2],3:[3],4:[2,2],5:[3,2],6:[3,3],7:[4,3],8:[4,4]};
 try{past=JSON.parse(localStorage.getItem(KEY+'.undo'))||[]}catch(e){}
 
 function store(){try{localStorage.setItem(KEY,JSON.stringify(s));localStorage.setItem(KEY+'.undo',JSON.stringify(past))}catch(e){}}
 function change(fn){past.push(JSON.stringify(s));if(past.length>100)past.shift();fn();store();render()}
 function el(tag,cls,text,click){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;if(click)e.onclick=click;return e}
-function score(id,d){change(()=>{const p=s.players.find(p=>p.id===id);p.score+=d;s.log.unshift(`${p.name} ${d>0?'+':''}${d} → ${p.score}`);s.log.length=Math.min(s.log.length,200)})}
+const getVal=(p,k)=>k==='score'?p.score:p.v[k];
+const statName=k=>k==='score'?'Score':s.stats.find(x=>x.id===k).name;
+const selected=p=>s.stats.some(x=>x.id===sel[p.id])?sel[p.id]:'score';
+function bump(id,k,d){change(()=>{const p=s.players.find(p=>p.id===id),n=getVal(p,k)+d;if(k==='score')p.score=n;else p.v[k]=n;s.log.unshift(`${p.name}${k==='score'?'':' '+statName(k)} ${d>0?'+':''}${d} → ${n}`);s.log.length=Math.min(s.log.length,200)})}
+function tiles(p){
+  const box=el('div','tiles'),keys=['score',...s.stats.map(x=>x.id)],spans=ROWS[keys.length].flatMap(n=>Array(n).fill(12/n));
+  keys.forEach((k,i)=>{
+    const on=selected(p)===k;
+    const t=el('button','tile','',()=>{if(on)openEdit('amount',p,k);else{sel[p.id]=k;render()}});
+    t.style.gridColumn='span '+spans[i];t.setAttribute('aria-pressed',on);
+    t.append(el('small','',statName(k)),el('b','',getVal(p,k)));box.append(t);
+  });
+  return box;
+}
+function renderStats(){
+  const box=$('statList');box.textContent='';
+  for(const x of [{id:'score',name:'Score',start:s.start},...s.stats])box.append(Object.assign(el('button','',`${x.name} · starts at ${x.start}`,()=>openStat(x.id)),{type:'button'}));
+  $('addStat').disabled=s.stats.length>=MAX_STATS-1;
+}
+function openStat(k){
+  editing=k;
+  const x=k==='score'?{name:'Score',start:s.start}:s.stats.find(x=>x.id===k);
+  $('statTitle').textContent=k===null?'New stat':'Edit stat';
+  $('statName').value=x?x.name:'';$('statName').disabled=k==='score';
+  $('statStart').value=x?x.start:'';$('statStart').placeholder='0';
+  $('statNote').hidden=k===null;$('statRemove').hidden=k===null||k==='score';
+  $('more').close();$('stat').showModal();
+  if(k===null)$('statName').focus();
+}
+function saveStat(){
+  const name=$('statName').value.trim(),start=parseInt($('statStart').value,10)||0;
+  if(!name)return;
+  change(()=>{
+    if(editing==='score')s.start=start;
+    else if(editing===null){const id='s'+s.nextStat++;s.stats.push({id,name,start});s.players.forEach(p=>p.v[id]=start)}
+    else Object.assign(s.stats.find(x=>x.id===editing),{name,start});
+  });
+  $('stat').close();
+}
+$('addStat').onclick=()=>openStat(null);
+$('statSave').onclick=saveStat;
+$('statRemove').onclick=()=>{change(()=>{s.stats=s.stats.filter(x=>x.id!==editing);s.players.forEach(p=>delete p.v[editing])});$('stat').close()};
+$('stat').onclose=()=>$('more').showModal();
+for(const id of ['statName','statStart'])$(id).onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();saveStat()}};
 
 function render(){
-  const list=$('list');list.textContent='';list.className=s.players.length>4?'many':'';
+  for(const p of s.players)p.v=p.v||{};
+  renderStats();
+  const list=$('list');list.textContent='';list.className=(s.players.length>4?'many ':'')+(s.stats.length?'stats':'');
   const scores=s.players.map(p=>p.score);
   const best=s.low?Math.min(...scores):Math.max(...scores);
   const contested=new Set(scores).size>1;
@@ -121,10 +191,11 @@ function render(){
     top.append(el('button','name',p.name,()=>openEdit('name',p)));
     if(s.first===p.id)top.append(el('span','tag','1st turn'));
     if(contested&&p.score===best)top.append(el('span','tag','👑'));
-    top.append(el('button','score',p.score,()=>openEdit('amount',p)));
+    if(!s.stats.length)top.append(el('button','score',p.score,()=>openEdit('amount',p,'score')));
     const btns=el('div','btns');
-    for(const d of [-10,-5,-1,1,5,10])btns.append(el('button','',(d>0?'+':'−')+Math.abs(d),()=>score(p.id,d)));
-    card.append(top,btns);list.append(card);
+    for(const d of [-10,-5,-1,1,5,10])btns.append(el('button','',(d>0?'+':'−')+Math.abs(d),()=>bump(p.id,selected(p),d)));
+    card.append(top);if(s.stats.length)card.append(tiles(p));
+    card.append(btns);list.append(card);
   }
   $('undo').disabled=!past.length;
   $('pick').disabled=s.players.length<2;
@@ -134,10 +205,10 @@ function render(){
   for(const line of s.log.length?s.log:['No scores yet.'])log.append(el('li','',line));
 }
 
-function openEdit(kind,p){
-  target={kind,id:p&&p.id};
+function openEdit(kind,p,stat){
+  target={kind,id:p&&p.id,stat};
   const f=$('field'),amount=kind==='amount';
-  $('editTitle').textContent=amount?`Points for ${p.name}`:p?'Edit player':'New player';
+  $('editTitle').textContent=amount?`${stat==='score'?'Points':statName(stat)} for ${p.name}`:p?'Edit player':'New player';
   f.value=!amount&&p?p.name:'';
   f.inputMode=amount?'numeric':'text';
   f.maxLength=amount?6:20;
@@ -151,7 +222,7 @@ function openEdit(kind,p){
 function apply(sign){
   const n=parseInt($('field').value,10);
   if(!n)return;
-  $('edit').close();score(target.id,n*sign);
+  $('edit').close();bump(target.id,target.stat,n*sign);
 }
 function saveName(){
   const name=$('field').value.trim();
@@ -159,7 +230,7 @@ function saveName(){
   $('edit').close();
   change(()=>{
     if(target.id)Object.assign(s.players.find(p=>p.id===target.id),{name,color:chosen});
-    else s.players.push({id:s.next++,name,score:0,color:chosen});
+    else s.players.push({id:s.next++,name,score:s.start,v:Object.fromEntries(s.stats.map(x=>[x.id,x.start])),color:chosen});
   });
 }
 $('plus').onclick=()=>apply(1);
@@ -178,7 +249,7 @@ function show(title,body,ok,action,cancel){
   $('yes').onclick=()=>{$('msg').close();action&&action()};
   $('msg').showModal();
 }
-$('reset').onclick=()=>show('Start a new game?','Scores reset to 0. Players stay.','Reset',()=>change(()=>{s.players.forEach(p=>p.score=0);s.log=[];s.first=null}),true);
+$('reset').onclick=()=>show('Start a new game?','Everything resets to its starting value. Players stay.','Reset',()=>change(()=>{s.players.forEach(p=>{p.score=s.start;for(const x of s.stats)p.v[x.id]=x.start});s.log=[];s.first=null}),true);
 $('pick').onclick=()=>{
   const ps=s.players,winner=Math.floor(Math.random()*ps.length),total=ps.length*3+winner;
   let i=0;
