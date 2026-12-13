@@ -14,7 +14,7 @@ button{font:inherit;color:inherit;background:#2a2e3a;border:0;border-radius:12px
 button:active{filter:brightness(1.4)}
 button:disabled{opacity:.35}
 header{display:flex;gap:8px;align-items:center;padding:12px 0}
-h1{font-size:20px;flex:1}
+h1{font-size:20px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 main{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:3px}
 .card{flex:1 0 0;min-height:128px;display:flex;flex-direction:column;background:#1e212b;border-radius:16px;padding:12px;border-left:12px solid var(--c)}
 .card.first{outline:3px solid #ffd54a}
@@ -44,6 +44,9 @@ nav{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:9px 0 calc(
 #statList button{display:block;width:100%;text-align:left;margin-bottom:6px}
 label{display:block;margin-bottom:4px;color:#aeb4c4}
 .note{font-size:14px;color:#aeb4c4;margin-bottom:8px}
+.score,.tile{position:relative}
+.flash{position:absolute;top:2px;right:2px;padding:1px 7px;border-radius:10px;background:#ffd54a;color:#14161c;font:700 15px/20px system-ui,sans-serif;pointer-events:none;white-space:nowrap}
+.score .flash{top:50%;right:100%;transform:translateY(-50%)}
 .empty{text-align:center;color:#9aa0b0;padding:64px 16px}
 dialog{margin:auto;width:min(92vw,400px);max-height:85vh;border:0;border-radius:20px;padding:18px;background:#1e212b;color:inherit}
 dialog::backdrop{background:#000a}
@@ -64,7 +67,7 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
 </head>
 <body>
 <header>
-  <h1>Score Tracker</h1>
+  <h1 id="title">Score Tracker</h1>
   <button id="undo">Undo</button>
   <button id="menu" aria-label="Menu">☰</button>
 </header>
@@ -72,7 +75,7 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
 <nav>
   <button id="add" class="primary">+ Player</button>
   <button id="pick">Who's first?</button>
-  <button id="reset">New game</button>
+  <button id="reset">Reset</button>
 </nav>
 
 <dialog id="edit"><form method="dialog">
@@ -86,6 +89,7 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
 
 <dialog id="more"><form method="dialog">
   <h2>Game options</h2>
+  <label for="gameName">Game name</label><input id="gameName" maxlength="30" autocomplete="off" placeholder="Score Tracker">
   <div class="row"><button type="button" id="mode"></button></div>
   <h2 style="margin-top:18px">Stats</h2>
   <div id="statList"></div>
@@ -101,6 +105,15 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
   <label for="statStart">Starting value</label><input id="statStart" type="number" inputmode="numeric">
   <div class="note" id="statNote">A new starting value applies from the next New game.</div>
   <div class="row"><button type="button" id="statRemove" class="danger">Remove</button><button type="button" id="statSave" class="primary">Save</button></div>
+  <div class="row"><button>Cancel</button></div>
+</form></dialog>
+
+<dialog id="resetBox"><form method="dialog">
+  <h2>Reset</h2>
+  <div class="row"><button type="button" id="resetScores" class="primary">Reset Scores</button></div>
+  <div class="note" style="margin-top:6px">Everything goes back to its starting value.</div>
+  <div class="row"><button type="button" id="resetAll" class="danger">Reset Scores and Stats</button></div>
+  <div class="note" style="margin-top:6px">Removes added stats. Only Score remains, at 0.</div>
   <div class="row"><button>Cancel</button></div>
 </form></dialog>
 
@@ -123,7 +136,7 @@ function paint(){
   });
 }
 const KEY='scoretracker.v1';
-let s={players:[],log:[],low:false,first:null,next:1,stats:[],start:0,nextStat:1};
+let s={players:[],log:[],low:false,first:null,next:1,stats:[],start:0,nextStat:1,name:''};
 try{s=Object.assign(s,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
 let past=[],target=null,spin=null,editing=null;
 const sel={},MAX_STATS=8,ROWS={2:[2],3:[3],4:[2,2],5:[3,2],6:[3,3],7:[4,3],8:[4,4]};
@@ -135,14 +148,24 @@ function el(tag,cls,text,click){const e=document.createElement(tag);if(cls)e.cla
 const getVal=(p,k)=>k==='score'?p.score:p.v[k];
 const statName=k=>k==='score'?'Score':s.stats.find(x=>x.id===k).name;
 const selected=p=>s.stats.some(x=>x.id===sel[p.id])?sel[p.id]:'score';
-function bump(id,k,d){change(()=>{const p=s.players.find(p=>p.id===id),n=getVal(p,k)+d;if(k==='score')p.score=n;else p.v[k]=n;s.log.unshift(`${p.name}${k==='score'?'':' '+statName(k)} ${d>0?'+':''}${d} → ${n}`);s.log.length=Math.min(s.log.length,200)})}
+const flashes={};
+const signed=n=>(n>0?'+':n<0?'−':'±')+Math.abs(n);
+function addFlash(node,key){const f=flashes[key];if(!f)return;const b=el('span','flash',signed(f.total));b.dataset.key=key;node.append(b)}
+function note(id,k,d){
+  const key=id+':'+k,f=flashes[key]||(flashes[key]={total:0});
+  f.total+=d;clearTimeout(f.timer);
+  // remove only the badge: re-rendering here could swallow a tap in progress
+  f.timer=setTimeout(()=>{delete flashes[key];document.querySelector(`.flash[data-key="${key}"]`)?.remove()},2000);
+}
+function clearFlashes(){for(const k in flashes){clearTimeout(flashes[k].timer);delete flashes[k]}}
+function bump(id,k,d){note(id,k,d);change(()=>{const p=s.players.find(p=>p.id===id),n=getVal(p,k)+d;if(k==='score')p.score=n;else p.v[k]=n;s.log.unshift(`${p.name}${k==='score'?'':' '+statName(k)} ${d>0?'+':''}${d} → ${n}`);s.log.length=Math.min(s.log.length,200)})}
 function tiles(p){
   const box=el('div','tiles'),keys=['score',...s.stats.map(x=>x.id)],spans=ROWS[keys.length].flatMap(n=>Array(n).fill(12/n));
   keys.forEach((k,i)=>{
     const on=selected(p)===k;
     const t=el('button','tile','',()=>{if(on)openEdit('amount',p,k);else{sel[p.id]=k;render()}});
     t.style.gridColumn='span '+spans[i];t.setAttribute('aria-pressed',on);
-    t.append(el('small','',statName(k)),el('b','',getVal(p,k)));box.append(t);
+    t.append(el('small','',statName(k)),el('b','',getVal(p,k)));addFlash(t,p.id+':'+k);box.append(t);
   });
   return box;
 }
@@ -177,9 +200,13 @@ $('statRemove').onclick=()=>{change(()=>{s.stats=s.stats.filter(x=>x.id!==editin
 $('stat').onclose=()=>$('more').showModal();
 for(const id of ['statName','statStart'])$(id).onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();saveStat()}};
 
+function showTitle(){$('title').textContent=document.title=s.name.trim()||'Score Tracker'}
+$('gameName').oninput=()=>{s.name=$('gameName').value;showTitle();store()};
+$('gameName').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();e.target.blur()}};
 function render(){
   for(const p of s.players)p.v=p.v||{};
   renderStats();
+  showTitle();$('gameName').value=s.name;
   const list=$('list');list.textContent='';list.className=(s.players.length>4?'many ':'')+(s.stats.length?'stats':'');
   const scores=s.players.map(p=>p.score);
   const best=s.low?Math.min(...scores):Math.max(...scores);
@@ -191,7 +218,7 @@ function render(){
     top.append(el('button','name',p.name,()=>openEdit('name',p)));
     if(s.first===p.id)top.append(el('span','tag','1st turn'));
     if(contested&&p.score===best)top.append(el('span','tag','👑'));
-    if(!s.stats.length)top.append(el('button','score',p.score,()=>openEdit('amount',p,'score')));
+    if(!s.stats.length){const b=el('button','score',p.score,()=>openEdit('amount',p,'score'));addFlash(b,p.id+':score');top.append(b)}
     const btns=el('div','btns');
     for(const d of [-10,-5,-1,1,5,10])btns.append(el('button','',(d>0?'+':'−')+Math.abs(d),()=>bump(p.id,selected(p),d)));
     card.append(top);if(s.stats.length)card.append(tiles(p));
@@ -199,7 +226,7 @@ function render(){
   }
   $('undo').disabled=!past.length;
   $('pick').disabled=s.players.length<2;
-  $('reset').disabled=!s.players.length;
+  $('reset').disabled=!s.players.length&&!s.stats.length&&!s.start;
   $('mode').textContent=s.low?'Winner: lowest score':'Winner: highest score';
   const log=$('log');log.textContent='';
   for(const line of s.log.length?s.log:['No scores yet.'])log.append(el('li','',line));
@@ -217,7 +244,7 @@ function openEdit(kind,p,stat){
   $('remove').hidden=!p;
   $('colors').hidden=amount;
   if(!amount){const used=s.players.map(q=>q.color);chosen=p?p.color:COLORS.find(c=>!used.includes(c))||COLORS[s.players.length%COLORS.length];paint()}
-  $('edit').showModal();f.focus();
+  $('edit').showModal();f.focus();f.select();
 }
 function apply(sign){
   const n=parseInt($('field').value,10);
@@ -238,8 +265,12 @@ $('sub').onclick=()=>apply(-1);
 $('save').onclick=saveName;
 $('field').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();target.kind==='amount'?apply(1):saveName()}};
 $('remove').onclick=()=>{$('edit').close();change(()=>{s.players=s.players.filter(p=>p.id!==target.id);if(s.first===target.id)s.first=null})};
-$('add').onclick=()=>openEdit('name');
-$('undo').onclick=()=>{if(!past.length)return;s=JSON.parse(past.pop());store();render()};
+$('add').onclick=()=>change(()=>{
+  let n=1;while(s.players.some(p=>p.name===`Player ${n}`))n++;
+  const used=s.players.map(p=>p.color);
+  s.players.push({id:s.next++,name:`Player ${n}`,score:s.start,v:Object.fromEntries(s.stats.map(x=>[x.id,x.start])),color:COLORS.find(c=>!used.includes(c))||COLORS[s.players.length%COLORS.length]});
+});
+$('undo').onclick=()=>{if(!past.length)return;clearFlashes();const name=s.name;s=JSON.parse(past.pop());s.name=name;store();render()};
 $('menu').onclick=()=>$('more').showModal();
 $('mode').onclick=()=>change(()=>s.low=!s.low);
 
@@ -249,7 +280,17 @@ function show(title,body,ok,action,cancel){
   $('yes').onclick=()=>{$('msg').close();action&&action()};
   $('msg').showModal();
 }
-$('reset').onclick=()=>show('Start a new game?','Everything resets to its starting value. Players stay.','Reset',()=>change(()=>{s.players.forEach(p=>{p.score=s.start;for(const x of s.stats)p.v[x.id]=x.start});s.log=[];s.first=null}),true);
+function reset(all){
+  $('resetBox').close();clearFlashes();
+  change(()=>{
+    if(all){s.stats=[];s.start=0}
+    s.players.forEach(p=>{p.score=s.start;p.v=Object.fromEntries(s.stats.map(x=>[x.id,x.start]))});
+    s.log=[];s.first=null;
+  });
+}
+$('reset').onclick=()=>$('resetBox').showModal();
+$('resetScores').onclick=()=>reset(false);
+$('resetAll').onclick=()=>reset(true);
 $('pick').onclick=()=>{
   const ps=s.players,winner=Math.floor(Math.random()*ps.length),total=ps.length*3+winner;
   let i=0;
