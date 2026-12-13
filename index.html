@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14161c">
+<title>Score Tracker</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<style>
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+body{background:#14161c;color:#f2f3f7;font:16px system-ui,sans-serif;padding:env(safe-area-inset-top) 12px 96px;overscroll-behavior:contain;user-select:none}
+button{font:inherit;color:inherit;background:#2a2e3a;border:0;border-radius:12px;min-height:48px;padding:0 14px;touch-action:manipulation}
+button:active{filter:brightness(1.4)}
+button:disabled{opacity:.35}
+header{display:flex;gap:8px;align-items:center;padding:12px 0}
+h1{font-size:20px;flex:1}
+.card{background:#1e212b;border-radius:16px;padding:12px;margin-bottom:10px;border-left:8px solid var(--c)}
+.card.first{outline:3px solid #ffd54a}
+.top{display:flex;align-items:center;gap:8px}
+.name{flex:1;min-width:0;text-align:left;background:none;padding:0;font-weight:600;font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.score{font-size:44px;font-weight:700;background:none;min-width:90px;text-align:right;font-variant-numeric:tabular-nums}
+.btns{display:grid;grid-template-columns:repeat(6,1fr);gap:5px;margin-top:8px}
+.btns button{padding:0}
+.tag{font-size:13px;color:#ffd54a;white-space:nowrap}
+nav{position:fixed;left:0;right:0;bottom:0;display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:12px 12px calc(12px + env(safe-area-inset-bottom));background:#14161c}
+.empty{text-align:center;color:#9aa0b0;padding:64px 16px}
+dialog{margin:auto;width:min(92vw,400px);max-height:85vh;border:0;border-radius:20px;padding:18px;background:#1e212b;color:inherit}
+dialog::backdrop{background:#000a}
+h2{font-size:19px;margin-bottom:12px}
+input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;border:1px solid #444a5a;background:#14161c;color:inherit;margin-bottom:12px}
+.row{display:flex;gap:8px;margin-top:8px}
+.row button{flex:1}
+.primary{background:#4f6bed}
+.danger{background:#8d2f3b}
+#log{list-style:none;padding:0;max-height:50vh;overflow:auto}
+#log li{padding:8px 0;border-bottom:1px solid #2a2e3a}
+.big{font-size:36px;font-weight:700;text-align:center;padding:24px 0;overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<header>
+  <h1>Score Tracker</h1>
+  <button id="undo">Undo</button>
+  <button id="menu" aria-label="Menu">☰</button>
+</header>
+<main id="list"></main>
+<nav>
+  <button id="add" class="primary">+ Player</button>
+  <button id="pick">Who's first?</button>
+  <button id="reset">New game</button>
+</nav>
+
+<dialog id="edit"><form method="dialog">
+  <h2 id="editTitle"></h2>
+  <input id="field" autocomplete="off">
+  <div class="row" id="amountRow"><button type="button" id="sub">Subtract</button><button type="button" id="plus" class="primary">Add</button></div>
+  <div class="row" id="nameRow"><button type="button" id="remove" class="danger">Remove</button><button type="button" id="save" class="primary">Save</button></div>
+  <div class="row"><button>Cancel</button></div>
+</form></dialog>
+
+<dialog id="more"><form method="dialog">
+  <h2>Game options</h2>
+  <div class="row"><button type="button" id="mode"></button></div>
+  <h2 style="margin-top:18px">History</h2>
+  <ul id="log"></ul>
+  <div class="row"><button class="primary">Close</button></div>
+</form></dialog>
+
+<dialog id="msg"><form method="dialog">
+  <h2 id="msgTitle"></h2>
+  <div class="big" id="msgBody"></div>
+  <div class="row"><button id="no">Cancel</button><button type="button" id="yes" class="primary">OK</button></div>
+</form></dialog>
+
+<script>
+const $=id=>document.getElementById(id);
+const COLORS=['#ef5350','#42a5f5','#66bb6a','#ffca28','#ab47bc','#ff7043','#26c6da','#ec407a'];
+const KEY='scoretracker.v1';
+let s={players:[],log:[],low:false,first:null,next:1};
+try{s=Object.assign(s,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
+let past=[],target=null,spin=null;
+try{past=JSON.parse(localStorage.getItem(KEY+'.undo'))||[]}catch(e){}
+
+function store(){try{localStorage.setItem(KEY,JSON.stringify(s));localStorage.setItem(KEY+'.undo',JSON.stringify(past))}catch(e){}}
+function change(fn){past.push(JSON.stringify(s));if(past.length>100)past.shift();fn();store();render()}
+function el(tag,cls,text,click){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;if(click)e.onclick=click;return e}
+function score(id,d){change(()=>{const p=s.players.find(p=>p.id===id);p.score+=d;s.log.unshift(`${p.name} ${d>0?'+':''}${d} → ${p.score}`);s.log.length=Math.min(s.log.length,200)})}
+
+function render(){
+  const list=$('list');list.textContent='';
+  const scores=s.players.map(p=>p.score);
+  const best=s.low?Math.min(...scores):Math.max(...scores);
+  const contested=new Set(scores).size>1;
+  if(!s.players.length)list.append(el('div','empty','Tap “+ Player” to get started.'));
+  for(const p of s.players){
+    const card=el('div','card'+(s.first===p.id?' first':''));card.style.setProperty('--c',p.color);
+    const top=el('div','top');
+    top.append(el('button','name',p.name,()=>openEdit('name',p)));
+    if(s.first===p.id)top.append(el('span','tag','1st turn'));
+    if(contested&&p.score===best)top.append(el('span','tag','👑'));
+    top.append(el('button','score',p.score,()=>openEdit('amount',p)));
+    const btns=el('div','btns');
+    for(const d of [-10,-5,-1,1,5,10])btns.append(el('button','',(d>0?'+':'−')+Math.abs(d),()=>score(p.id,d)));
+    card.append(top,btns);list.append(card);
+  }
+  $('undo').disabled=!past.length;
+  $('pick').disabled=s.players.length<2;
+  $('reset').disabled=!s.players.length;
+  $('mode').textContent=s.low?'Winner: lowest score':'Winner: highest score';
+  const log=$('log');log.textContent='';
+  for(const line of s.log.length?s.log:['No scores yet.'])log.append(el('li','',line));
+}
+
+function openEdit(kind,p){
+  target={kind,id:p&&p.id};
+  const f=$('field'),amount=kind==='amount';
+  $('editTitle').textContent=amount?`Points for ${p.name}`:p?'Edit player':'New player';
+  f.value=!amount&&p?p.name:'';
+  f.inputMode=amount?'numeric':'text';
+  f.maxLength=amount?6:20;
+  f.placeholder=amount?'0':'Name';
+  $('amountRow').hidden=!amount;$('nameRow').hidden=amount;
+  $('remove').hidden=!p;
+  $('edit').showModal();f.focus();
+}
+function apply(sign){
+  const n=parseInt($('field').value,10);
+  if(!n)return;
+  $('edit').close();score(target.id,n*sign);
+}
+function saveName(){
+  const name=$('field').value.trim();
+  if(!name)return;
+  $('edit').close();
+  change(()=>{
+    if(target.id)s.players.find(p=>p.id===target.id).name=name;
+    else{const used=s.players.map(p=>p.color);s.players.push({id:s.next++,name,score:0,color:COLORS.find(c=>!used.includes(c))||COLORS[s.players.length%COLORS.length]})}
+  });
+}
+$('plus').onclick=()=>apply(1);
+$('sub').onclick=()=>apply(-1);
+$('save').onclick=saveName;
+$('field').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();target.kind==='amount'?apply(1):saveName()}};
+$('remove').onclick=()=>{$('edit').close();change(()=>{s.players=s.players.filter(p=>p.id!==target.id);if(s.first===target.id)s.first=null})};
+$('add').onclick=()=>openEdit('name');
+$('undo').onclick=()=>{if(!past.length)return;s=JSON.parse(past.pop());store();render()};
+$('menu').onclick=()=>$('more').showModal();
+$('mode').onclick=()=>change(()=>s.low=!s.low);
+
+function show(title,body,ok,action,cancel){
+  $('msgTitle').textContent=title;$('msgBody').textContent=body;
+  $('yes').textContent=ok;$('no').hidden=!cancel;
+  $('yes').onclick=()=>{$('msg').close();action&&action()};
+  $('msg').showModal();
+}
+$('reset').onclick=()=>show('Start a new game?','Scores reset to 0. Players stay.','Reset',()=>change(()=>{s.players.forEach(p=>p.score=0);s.log=[];s.first=null}),true);
+$('pick').onclick=()=>{
+  const ps=s.players,winner=Math.floor(Math.random()*ps.length),total=ps.length*3+winner;
+  let i=0;
+  show('Who goes first?','',"Let's play");$('yes').disabled=true;
+  const tick=()=>{
+    const p=ps[i%ps.length];$('msgBody').textContent=p.name;$('msgBody').style.color=p.color;
+    if(i<total){i++;spin=setTimeout(tick,60+220*(i/total)**3)}
+    else{$('yes').disabled=false;change(()=>s.first=p.id)}
+  };
+  tick();
+};
+$('msg').onclose=()=>{clearTimeout(spin);$('yes').disabled=false;$('msgBody').style.color=''};
+
+let lock=null;
+async function awake(){try{if(document.visibilityState==='visible'&&(!lock||lock.released))lock=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',awake);
+document.addEventListener('click',awake);
+awake();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+render();
+</script>
+</body>
+</html>
