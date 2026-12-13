@@ -17,7 +17,8 @@ header{display:flex;gap:8px;align-items:center;padding:12px 0}
 h1{font-size:20px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 main{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:3px}
 .card{flex:1 0 0;min-height:128px;display:flex;flex-direction:column;background:#1e212b;border-radius:16px;padding:12px;border-left:12px solid var(--c)}
-.card.first{outline:3px solid #ffd54a}
+.grip{flex:none;width:30px;padding:0;margin-left:-4px;background:none;color:#7b8295;font-size:22px;touch-action:none;cursor:grab}
+.card.dragging{position:relative;z-index:2;box-shadow:0 8px 24px #000c;background:#2b2f3c}
 .top{flex:1;min-height:48px;display:flex;align-items:center;gap:8px;container-type:size}
 .name{flex:1;min-width:0;text-align:left;background:none;padding:0;font-weight:600;font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .score{font-size:clamp(44px,min(75cqh,28vw),150px);line-height:1;font-weight:700;background:none;min-width:90px;text-align:right;font-variant-numeric:tabular-nums}
@@ -47,6 +48,11 @@ label{display:block;margin-bottom:4px;color:#aeb4c4}
 .score,.tile{position:relative}
 .flash{position:absolute;top:2px;right:2px;padding:1px 7px;border-radius:10px;background:#ffd54a;color:#14161c;font:700 15px/20px system-ui,sans-serif;pointer-events:none;white-space:nowrap}
 .score .flash{top:50%;right:100%;transform:translateY(-50%)}
+.line{display:flex;gap:6px;margin-bottom:6px}
+.line .load{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.line input{margin:0;min-width:0;font-size:17px}
+.line input[type=number]{width:84px;flex:none}
+.line button{flex:none}
 .empty{text-align:center;color:#9aa0b0;padding:64px 16px}
 dialog{margin:auto;width:min(92vw,400px);max-height:85vh;border:0;border-radius:20px;padding:18px;background:#1e212b;color:inherit}
 dialog::backdrop{background:#000a}
@@ -75,7 +81,7 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
 <nav>
   <button id="add" class="primary">+ Player</button>
   <button id="pick">Who's first?</button>
-  <button id="reset">Reset</button>
+  <button id="reset">New game</button>
 </nav>
 
 <dialog id="edit"><form method="dialog">
@@ -109,11 +115,26 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
 </form></dialog>
 
 <dialog id="resetBox"><form method="dialog">
-  <h2>Reset</h2>
+  <h2>New game</h2>
   <div class="row"><button type="button" id="resetScores" class="primary">Reset Scores</button></div>
   <div class="note" style="margin-top:6px">Everything goes back to its starting value.</div>
   <div class="row"><button type="button" id="resetAll" class="danger">Reset Scores and Stats</button></div>
   <div class="note" style="margin-top:6px">Removes added stats. Only Score remains, at 0.</div>
+  <h2 style="margin-top:18px">Presets</h2>
+  <div id="presetList"></div>
+  <div class="row"><button type="button" id="newPreset">+ New preset</button></div>
+  <div class="row"><button>Cancel</button></div>
+</form></dialog>
+
+<dialog id="preset"><form method="dialog">
+  <h2 id="presetTitle"></h2>
+  <label for="presetName">Game name</label><input id="presetName" maxlength="30" autocomplete="off">
+  <label for="presetStart">Score starts at</label><input id="presetStart" type="number" inputmode="numeric" placeholder="0">
+  <div class="row" style="margin:0 0 14px"><button type="button" id="presetLow"></button></div>
+  <label>Other stats and starting values</label>
+  <div id="presetStats"></div>
+  <div class="row" style="margin:0 0 14px"><button type="button" id="presetAdd">+ Add stat</button></div>
+  <div class="row"><button type="button" id="presetDelete" class="danger">Delete</button><button type="button" id="presetSave" class="primary">Save</button></div>
   <div class="row"><button>Cancel</button></div>
 </form></dialog>
 
@@ -143,7 +164,7 @@ const sel={},MAX_STATS=8,ROWS={2:[2],3:[3],4:[2,2],5:[3,2],6:[3,3],7:[4,3],8:[4,
 try{past=JSON.parse(localStorage.getItem(KEY+'.undo'))||[]}catch(e){}
 
 function store(){try{localStorage.setItem(KEY,JSON.stringify(s));localStorage.setItem(KEY+'.undo',JSON.stringify(past))}catch(e){}}
-function change(fn){past.push(JSON.stringify(s));if(past.length>100)past.shift();fn();store();render()}
+function change(fn,restoreName){past.push(JSON.stringify({...s,restoreName}));if(past.length>100)past.shift();fn();store();render()}
 function el(tag,cls,text,click){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;if(click)e.onclick=click;return e}
 const getVal=(p,k)=>k==='score'?p.score:p.v[k];
 const statName=k=>k==='score'?'Score':s.stats.find(x=>x.id===k).name;
@@ -213,10 +234,11 @@ function render(){
   const contested=new Set(scores).size>1;
   if(!s.players.length)list.append(el('div','empty','Tap “+ Player” to get started.'));
   for(const p of s.players){
-    const card=el('div','card'+(s.first===p.id?' first':''));card.style.setProperty('--c',p.color);
+    const card=el('div','card');card.style.setProperty('--c',p.color);card.dataset.id=p.id;
     const top=el('div','top');
+    const grip=el('button','grip','⠿');grip.setAttribute('aria-label','Drag to reorder '+p.name);grip.onpointerdown=e=>drag(e,card);
+    if(s.players.length>1)top.append(grip);
     top.append(el('button','name',p.name,()=>openEdit('name',p)));
-    if(s.first===p.id)top.append(el('span','tag','1st turn'));
     if(contested&&p.score===best)top.append(el('span','tag','👑'));
     if(!s.stats.length){const b=el('button','score',p.score,()=>openEdit('amount',p,'score'));addFlash(b,p.id+':score');top.append(b)}
     const btns=el('div','btns');
@@ -226,12 +248,37 @@ function render(){
   }
   $('undo').disabled=!past.length;
   $('pick').disabled=s.players.length<2;
-  $('reset').disabled=!s.players.length&&!s.stats.length&&!s.start;
   $('mode').textContent=s.low?'Winner: lowest score':'Winner: highest score';
   const log=$('log');log.textContent='';
   for(const line of s.log.length?s.log:['No scores yet.'])log.append(el('li','',line));
 }
 
+function drag(e,card){
+  if(!e.isPrimary||e.button>0)return;
+  e.preventDefault();
+  const list=$('list'),id=e.pointerId,offset=e.clientY-card.getBoundingClientRect().top;
+  const mid=n=>{const r=n.getBoundingClientRect();return r.top+r.height/2};
+  card.classList.add('dragging');
+  // the other cards move around the held one, so it never leaves the page mid-drag
+  const move=ev=>{
+    if(ev.pointerId!==id)return;
+    const box=list.getBoundingClientRect();
+    if(ev.clientY<box.top+40)list.scrollTop-=12;else if(ev.clientY>box.bottom-40)list.scrollTop+=12;
+    card.style.transform='';
+    const centre=ev.clientY-offset+card.offsetHeight/2;
+    while(card.previousElementSibling&&centre<mid(card.previousElementSibling))list.insertBefore(card.previousElementSibling,card.nextSibling);
+    while(card.nextElementSibling&&centre>mid(card.nextElementSibling))list.insertBefore(card.nextElementSibling,card);
+    card.style.transform=`translateY(${ev.clientY-offset-card.getBoundingClientRect().top}px)`;
+  };
+  const end=ev=>{
+    if(ev.pointerId!==id)return;
+    removeEventListener('pointermove',move);removeEventListener('pointerup',end);removeEventListener('pointercancel',end);
+    const order=[...list.children].map(n=>+n.dataset.id);
+    if(order.some((v,i)=>v!==s.players[i].id))change(()=>s.players.sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id)));
+    else render();
+  };
+  addEventListener('pointermove',move);addEventListener('pointerup',end);addEventListener('pointercancel',end);
+}
 function openEdit(kind,p,stat){
   target={kind,id:p&&p.id,stat};
   const f=$('field'),amount=kind==='amount';
@@ -270,7 +317,7 @@ $('add').onclick=()=>change(()=>{
   const used=s.players.map(p=>p.color);
   s.players.push({id:s.next++,name:`Player ${n}`,score:s.start,v:Object.fromEntries(s.stats.map(x=>[x.id,x.start])),color:COLORS.find(c=>!used.includes(c))||COLORS[s.players.length%COLORS.length]});
 });
-$('undo').onclick=()=>{if(!past.length)return;clearFlashes();const name=s.name;s=JSON.parse(past.pop());s.name=name;store();render()};
+$('undo').onclick=()=>{if(!past.length)return;clearFlashes();const prev=JSON.parse(past.pop());if(!prev.restoreName)prev.name=s.name;delete prev.restoreName;s=prev;store();render()};
 $('menu').onclick=()=>$('more').showModal();
 $('mode').onclick=()=>change(()=>s.low=!s.low);
 
@@ -288,7 +335,69 @@ function reset(all){
     s.log=[];s.first=null;
   });
 }
-$('reset').onclick=()=>$('resetBox').showModal();
+// presets live outside the game state, so Undo never touches them
+let presets=[],editingPreset=null,draftLow=false;
+try{presets=JSON.parse(localStorage.getItem(KEY+'.presets'))||[]}catch(e){}
+function storePresets(){try{localStorage.setItem(KEY+'.presets',JSON.stringify(presets))}catch(e){}}
+function renderPresets(){
+  const box=$('presetList');box.textContent='';
+  if(!presets.length)box.append(el('div','note','Save a game setup here to load it in one tap.'));
+  presets.forEach((x,i)=>{
+    const line=el('div','line');
+    const load=el('button','load',x.name,()=>loadPreset(x));load.type='button';
+    const edit=el('button','','Edit',()=>openPreset(i));edit.type='button';
+    line.append(load,edit);box.append(line);
+  });
+}
+function loadPreset(x){
+  $('resetBox').close();clearFlashes();
+  change(()=>{
+    s.name=x.name;s.start=x.start;s.low=x.low;
+    s.stats=x.stats.map(t=>({id:'s'+s.nextStat++,name:t.name,start:t.start}));
+    s.players.forEach(p=>{p.score=s.start;p.v=Object.fromEntries(s.stats.map(t=>[t.id,t.start]))});
+    s.log=[];
+  },true);
+}
+function statRow(name,start){
+  const line=el('div','line');
+  const n=el('input');n.placeholder='Stat name';n.maxLength=12;n.value=name;n.setAttribute('aria-label','Stat name');
+  const v=el('input');v.type='number';v.inputMode='numeric';v.placeholder='0';v.value=start;v.setAttribute('aria-label','Starting value');
+  const x=el('button','','✕',()=>{line.remove();limitRows()});x.type='button';x.setAttribute('aria-label','Remove stat');
+  line.append(n,v,x);$('presetStats').append(line);limitRows();
+  return n;
+}
+function limitRows(){$('presetAdd').disabled=$('presetStats').children.length>=MAX_STATS-1}
+function showLow(){$('presetLow').textContent=draftLow?'Winner: lowest score':'Winner: highest score'}
+function openPreset(i){
+  editingPreset=i;
+  // a new preset starts from whatever is set up right now
+  const x=i===null?{name:s.name,start:s.start,low:s.low,stats:s.stats}:presets[i];
+  $('presetTitle').textContent=i===null?'New preset':'Edit preset';
+  $('presetName').value=x.name;$('presetStart').value=x.start;draftLow=x.low;showLow();
+  $('presetStats').textContent='';limitRows();
+  for(const t of x.stats)statRow(t.name,t.start);
+  $('presetDelete').hidden=i===null;$('presetDelete').textContent='Delete';
+  $('resetBox').close();$('preset').showModal();
+}
+function savePreset(){
+  const name=$('presetName').value.trim();
+  if(!name){$('presetName').focus();return}
+  const stats=[...$('presetStats').children].map(line=>{const [n,v]=line.querySelectorAll('input');return{name:n.value.trim(),start:parseInt(v.value,10)||0}}).filter(t=>t.name);
+  const x={name,start:parseInt($('presetStart').value,10)||0,low:draftLow,stats};
+  if(editingPreset===null)presets.push(x);else presets[editingPreset]=x;
+  storePresets();$('preset').close();
+}
+$('newPreset').onclick=()=>openPreset(null);
+$('presetAdd').onclick=()=>statRow('','').focus();
+$('presetLow').onclick=()=>{draftLow=!draftLow;showLow()};
+$('presetSave').onclick=savePreset;
+$('presetDelete').onclick=()=>{
+  if($('presetDelete').textContent==='Delete'){$('presetDelete').textContent='Tap again to delete';return}
+  presets.splice(editingPreset,1);storePresets();$('preset').close();
+};
+$('preset').onkeydown=e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')e.preventDefault()};
+$('preset').onclose=()=>{renderPresets();$('resetBox').showModal()};
+$('reset').onclick=()=>{renderPresets();$('resetBox').showModal()};
 $('resetScores').onclick=()=>reset(false);
 $('resetAll').onclick=()=>reset(true);
 $('pick').onclick=()=>{
@@ -298,7 +407,7 @@ $('pick').onclick=()=>{
   const tick=()=>{
     const p=ps[i%ps.length];$('msgBody').textContent=p.name;$('msgBody').style.color=p.color;
     if(i<total){i++;spin=setTimeout(tick,60+220*(i/total)**3)}
-    else{$('yes').disabled=false;change(()=>s.first=p.id)}
+    else{$('yes').disabled=false;change(()=>{s.players=[...s.players.slice(winner),...s.players.slice(0,winner)]});$('list').scrollTop=0}
   };
   tick();
 };
