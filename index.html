@@ -40,7 +40,7 @@ nav{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:9px 0 calc(
 .tiles{flex:1 0 auto;display:grid;grid-template-columns:repeat(12,1fr);grid-auto-rows:minmax(58px,1fr);gap:6px}
 .tile{container-type:size;display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;padding:2px 4px;background:#14161c;border:3px solid transparent}
 .tile[aria-pressed=true]{border-color:var(--c);background:#343949}
-.tile small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;line-height:14px;text-transform:uppercase;color:#aeb4c4}
+.tile small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:14px;text-transform:uppercase;color:#aeb4c4}
 .tile b{font-size:clamp(24px,min(58cqh,34cqw),120px);line-height:1.05;font-variant-numeric:tabular-nums}
 #statList button{display:block;width:100%;text-align:left;margin-bottom:6px}
 label{display:block;margin-bottom:4px;color:#aeb4c4}
@@ -97,6 +97,7 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
   <h2>Game options</h2>
   <label for="gameName">Game name</label><input id="gameName" maxlength="30" autocomplete="off" placeholder="Score Tracker">
   <div class="row"><button type="button" id="mode"></button></div>
+  <div class="row"><button type="button" id="sound"></button></div>
   <h2 style="margin-top:18px">Stats</h2>
   <div id="statList"></div>
   <div class="row"><button type="button" id="addStat">+ Add stat</button></div>
@@ -107,7 +108,7 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
 
 <dialog id="stat"><form method="dialog">
   <h2 id="statTitle"></h2>
-  <label for="statName">Name</label><input id="statName" maxlength="12" autocomplete="off">
+  <label for="statName">Name</label><input id="statName" maxlength="14" autocomplete="off">
   <label for="statStart">Starting value</label><input id="statStart" type="number" inputmode="numeric">
   <div class="note" id="statNote">A new starting value applies from the next New game.</div>
   <div class="row"><button type="button" id="statRemove" class="danger">Remove</button><button type="button" id="statSave" class="primary">Save</button></div>
@@ -120,7 +121,9 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
   <div class="note" style="margin-top:6px">Everything goes back to its starting value.</div>
   <div class="row"><button type="button" id="resetAll" class="danger">Reset Scores and Stats</button></div>
   <div class="note" style="margin-top:6px">Removes added stats. Only Score remains, at 0.</div>
-  <h2 style="margin-top:18px">Presets</h2>
+  <h2 style="margin-top:18px">Built-in presets</h2>
+  <div id="builtinList"></div>
+  <h2 style="margin-top:18px">My presets</h2>
   <div id="presetList"></div>
   <div class="row"><button type="button" id="newPreset">+ New preset</button></div>
   <div class="row"><button>Cancel</button></div>
@@ -129,7 +132,8 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
 <dialog id="preset"><form method="dialog">
   <h2 id="presetTitle"></h2>
   <label for="presetName">Game name</label><input id="presetName" maxlength="30" autocomplete="off">
-  <label for="presetStart">Score starts at</label><input id="presetStart" type="number" inputmode="numeric" placeholder="0">
+  <label for="presetMain">Main stat name</label><input id="presetMain" maxlength="14" autocomplete="off" placeholder="Score">
+  <label for="presetStart">Main stat starts at</label><input id="presetStart" type="number" inputmode="numeric" placeholder="0">
   <div class="row" style="margin:0 0 14px"><button type="button" id="presetLow"></button></div>
   <label>Other stats and starting values</label>
   <div id="presetStats"></div>
@@ -157,17 +161,27 @@ function paint(){
   });
 }
 const KEY='scoretracker.v1';
-let s={players:[],log:[],low:false,first:null,next:1,stats:[],start:0,nextStat:1,name:''};
+let s={players:[],log:[],low:false,first:null,next:1,stats:[],start:0,nextStat:1,name:'',main:'',coop:false};
 try{s=Object.assign(s,JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
 let past=[],target=null,spin=null,editing=null;
-const sel={},MAX_STATS=8,ROWS={2:[2],3:[3],4:[2,2],5:[3,2],6:[3,3],7:[4,3],8:[4,4]};
+const sel={},MAX_STATS=8,ROWS={2:[2],3:[3],4:[2,2],5:[3,2],6:[3,3],7:[3,2,2],8:[3,3,2]};
+const mainName=()=>s.main||'Score';
+const winText=(low,coop)=>coop?'Win together':low?'Winner: lowest score':'Winner: highest score';
+// highest -> lowest -> together -> highest
+const nextMode=(low,coop)=>coop?{low:false,coop:false}:low?{low:false,coop:true}:{low:true,coop:false};
+const zero=names=>names.map(name=>({name,start:0}));
+const BUILTIN=[
+  {name:'Eldritch Horror',main:'Health',start:0,coop:true,stats:zero(['Sanity','Lore','Influence','Observation','Strength','Will'])},
+  {name:'Vantage',main:'Health',start:5,coop:true,stats:[{name:'Time',start:5},{name:'Morale',start:5}]},
+  {name:'Shugendo',main:'Victory Point',start:0,coop:false,stats:zero(['Compass','Hammer','Book'])}
+];
 try{past=JSON.parse(localStorage.getItem(KEY+'.undo'))||[]}catch(e){}
 
 function store(){try{localStorage.setItem(KEY,JSON.stringify(s));localStorage.setItem(KEY+'.undo',JSON.stringify(past))}catch(e){}}
 function change(fn,restoreName){past.push(JSON.stringify({...s,restoreName}));if(past.length>100)past.shift();fn();store();render()}
 function el(tag,cls,text,click){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;if(click)e.onclick=click;return e}
 const getVal=(p,k)=>k==='score'?p.score:p.v[k];
-const statName=k=>k==='score'?'Score':s.stats.find(x=>x.id===k).name;
+const statName=k=>k==='score'?mainName():s.stats.find(x=>x.id===k).name;
 const selected=p=>s.stats.some(x=>x.id===sel[p.id])?sel[p.id]:'score';
 const flashes={};
 const signed=n=>(n>0?'+':n<0?'−':'±')+Math.abs(n);
@@ -179,7 +193,7 @@ function note(id,k,d){
   f.timer=setTimeout(()=>{delete flashes[key];document.querySelector(`.flash[data-key="${key}"]`)?.remove()},2000);
 }
 function clearFlashes(){for(const k in flashes){clearTimeout(flashes[k].timer);delete flashes[k]}}
-function bump(id,k,d){note(id,k,d);change(()=>{const p=s.players.find(p=>p.id===id),n=getVal(p,k)+d;if(k==='score')p.score=n;else p.v[k]=n;s.log.unshift(`${p.name}${k==='score'?'':' '+statName(k)} ${d>0?'+':''}${d} → ${n}`);s.log.length=Math.min(s.log.length,200)})}
+function bump(id,k,d){note(id,k,d);change(()=>{const p=s.players.find(p=>p.id===id),n=getVal(p,k)+d;if(k==='score')p.score=n;else p.v[k]=n;s.log.unshift(`${p.name}${k==='score'&&!s.stats.length?'':' '+statName(k)} ${d>0?'+':''}${d} → ${n}`);s.log.length=Math.min(s.log.length,200)})}
 function tiles(p){
   const box=el('div','tiles'),keys=['score',...s.stats.map(x=>x.id)],spans=ROWS[keys.length].flatMap(n=>Array(n).fill(12/n));
   keys.forEach((k,i)=>{
@@ -192,14 +206,14 @@ function tiles(p){
 }
 function renderStats(){
   const box=$('statList');box.textContent='';
-  for(const x of [{id:'score',name:'Score',start:s.start},...s.stats])box.append(Object.assign(el('button','',`${x.name} · starts at ${x.start}`,()=>openStat(x.id)),{type:'button'}));
+  for(const x of [{id:'score',name:mainName(),start:s.start},...s.stats])box.append(Object.assign(el('button','',`${x.name} · starts at ${x.start}`,()=>openStat(x.id)),{type:'button'}));
   $('addStat').disabled=s.stats.length>=MAX_STATS-1;
 }
 function openStat(k){
   editing=k;
-  const x=k==='score'?{name:'Score',start:s.start}:s.stats.find(x=>x.id===k);
+  const x=k==='score'?{name:mainName(),start:s.start}:s.stats.find(x=>x.id===k);
   $('statTitle').textContent=k===null?'New stat':'Edit stat';
-  $('statName').value=x?x.name:'';$('statName').disabled=k==='score';
+  $('statName').value=x?x.name:'';
   $('statStart').value=x?x.start:'';$('statStart').placeholder='0';
   $('statNote').hidden=k===null;$('statRemove').hidden=k===null||k==='score';
   $('more').close();$('stat').showModal();
@@ -209,7 +223,7 @@ function saveStat(){
   const name=$('statName').value.trim(),start=parseInt($('statStart').value,10)||0;
   if(!name)return;
   change(()=>{
-    if(editing==='score')s.start=start;
+    if(editing==='score'){s.start=start;s.main=name}
     else if(editing===null){const id='s'+s.nextStat++;s.stats.push({id,name,start});s.players.forEach(p=>p.v[id]=start)}
     else Object.assign(s.stats.find(x=>x.id===editing),{name,start});
   });
@@ -231,7 +245,7 @@ function render(){
   const list=$('list');list.textContent='';list.className=(s.players.length>4?'many ':'')+(s.stats.length?'stats':'');
   const scores=s.players.map(p=>p.score);
   const best=s.low?Math.min(...scores):Math.max(...scores);
-  const contested=new Set(scores).size>1;
+  const contested=!s.coop&&new Set(scores).size>1;
   if(!s.players.length)list.append(el('div','empty','Tap “+ Player” to get started.'));
   for(const p of s.players){
     const card=el('div','card');card.style.setProperty('--c',p.color);card.dataset.id=p.id;
@@ -248,7 +262,7 @@ function render(){
   }
   $('undo').disabled=!past.length;
   $('pick').disabled=s.players.length<2;
-  $('mode').textContent=s.low?'Winner: lowest score':'Winner: highest score';
+  $('mode').textContent=winText(s.low,s.coop);
   const log=$('log');log.textContent='';
   for(const line of s.log.length?s.log:['No scores yet.'])log.append(el('li','',line));
 }
@@ -256,6 +270,7 @@ function render(){
 function drag(e,card){
   if(!e.isPrimary||e.button>0)return;
   e.preventDefault();
+  clickSound();
   const list=$('list'),id=e.pointerId,offset=e.clientY-card.getBoundingClientRect().top;
   const mid=n=>{const r=n.getBoundingClientRect();return r.top+r.height/2};
   card.classList.add('dragging');
@@ -282,7 +297,7 @@ function drag(e,card){
 function openEdit(kind,p,stat){
   target={kind,id:p&&p.id,stat};
   const f=$('field'),amount=kind==='amount';
-  $('editTitle').textContent=amount?`${stat==='score'?'Points':statName(stat)} for ${p.name}`:p?'Edit player':'New player';
+  $('editTitle').textContent=amount?`${stat==='score'&&!s.main?'Points':statName(stat)} for ${p.name}`:p?'Edit player':'New player';
   f.value=!amount&&p?p.name:'';
   f.inputMode=amount?'numeric':'text';
   f.maxLength=amount?6:20;
@@ -319,7 +334,7 @@ $('add').onclick=()=>change(()=>{
 });
 $('undo').onclick=()=>{if(!past.length)return;clearFlashes();const prev=JSON.parse(past.pop());if(!prev.restoreName)prev.name=s.name;delete prev.restoreName;s=prev;store();render()};
 $('menu').onclick=()=>$('more').showModal();
-$('mode').onclick=()=>change(()=>s.low=!s.low);
+$('mode').onclick=()=>change(()=>Object.assign(s,nextMode(s.low,s.coop)));
 
 function show(title,body,ok,action,cancel){
   $('msgTitle').textContent=title;$('msgBody').textContent=body;
@@ -330,29 +345,31 @@ function show(title,body,ok,action,cancel){
 function reset(all){
   $('resetBox').close();clearFlashes();
   change(()=>{
-    if(all){s.stats=[];s.start=0}
+    if(all){s.stats=[];s.start=0;s.main='';s.coop=false}
     s.players.forEach(p=>{p.score=s.start;p.v=Object.fromEntries(s.stats.map(x=>[x.id,x.start]))});
     s.log=[];s.first=null;
   });
 }
 // presets live outside the game state, so Undo never touches them
-let presets=[],editingPreset=null,draftLow=false;
+let presets=[],editingPreset=null,draftLow=false,draftCoop=false;
 try{presets=JSON.parse(localStorage.getItem(KEY+'.presets'))||[]}catch(e){}
 function storePresets(){try{localStorage.setItem(KEY+'.presets',JSON.stringify(presets))}catch(e){}}
+function presetLine(x,label,action){
+  const line=el('div','line');
+  const load=el('button','load',x.name,()=>loadPreset(x));load.type='button';
+  const other=el('button','',label,action);other.type='button';
+  line.append(load,other);return line;
+}
 function renderPresets(){
-  const box=$('presetList');box.textContent='';
+  const built=$('builtinList'),box=$('presetList');built.textContent=box.textContent='';
+  for(const x of BUILTIN)built.append(presetLine(x,'Copy',()=>openPreset(null,x)));
   if(!presets.length)box.append(el('div','note','Save a game setup here to load it in one tap.'));
-  presets.forEach((x,i)=>{
-    const line=el('div','line');
-    const load=el('button','load',x.name,()=>loadPreset(x));load.type='button';
-    const edit=el('button','','Edit',()=>openPreset(i));edit.type='button';
-    line.append(load,edit);box.append(line);
-  });
+  presets.forEach((x,i)=>box.append(presetLine(x,'Edit',()=>openPreset(i))));
 }
 function loadPreset(x){
   $('resetBox').close();clearFlashes();
   change(()=>{
-    s.name=x.name;s.start=x.start;s.low=x.low;
+    s.name=x.name;s.start=x.start;s.main=x.main||'';s.low=!!x.low;s.coop=!!x.coop;
     s.stats=x.stats.map(t=>({id:'s'+s.nextStat++,name:t.name,start:t.start}));
     s.players.forEach(p=>{p.score=s.start;p.v=Object.fromEntries(s.stats.map(t=>[t.id,t.start]))});
     s.log=[];
@@ -360,20 +377,20 @@ function loadPreset(x){
 }
 function statRow(name,start){
   const line=el('div','line');
-  const n=el('input');n.placeholder='Stat name';n.maxLength=12;n.value=name;n.setAttribute('aria-label','Stat name');
+  const n=el('input');n.placeholder='Stat name';n.maxLength=14;n.value=name;n.setAttribute('aria-label','Stat name');
   const v=el('input');v.type='number';v.inputMode='numeric';v.placeholder='0';v.value=start;v.setAttribute('aria-label','Starting value');
   const x=el('button','','✕',()=>{line.remove();limitRows()});x.type='button';x.setAttribute('aria-label','Remove stat');
   line.append(n,v,x);$('presetStats').append(line);limitRows();
   return n;
 }
 function limitRows(){$('presetAdd').disabled=$('presetStats').children.length>=MAX_STATS-1}
-function showLow(){$('presetLow').textContent=draftLow?'Winner: lowest score':'Winner: highest score'}
-function openPreset(i){
+function showLow(){$('presetLow').textContent=winText(draftLow,draftCoop)}
+function openPreset(i,copy){
   editingPreset=i;
   // a new preset starts from whatever is set up right now
-  const x=i===null?{name:s.name,start:s.start,low:s.low,stats:s.stats}:presets[i];
+  const x=copy||(i===null?s:presets[i]);
   $('presetTitle').textContent=i===null?'New preset':'Edit preset';
-  $('presetName').value=x.name;$('presetStart').value=x.start;draftLow=x.low;showLow();
+  $('presetName').value=x.name;$('presetMain').value=x.main||'';$('presetStart').value=x.start;draftLow=!!x.low;draftCoop=!!x.coop;showLow();
   $('presetStats').textContent='';limitRows();
   for(const t of x.stats)statRow(t.name,t.start);
   $('presetDelete').hidden=i===null;$('presetDelete').textContent='Delete';
@@ -383,13 +400,13 @@ function savePreset(){
   const name=$('presetName').value.trim();
   if(!name){$('presetName').focus();return}
   const stats=[...$('presetStats').children].map(line=>{const [n,v]=line.querySelectorAll('input');return{name:n.value.trim(),start:parseInt(v.value,10)||0}}).filter(t=>t.name);
-  const x={name,start:parseInt($('presetStart').value,10)||0,low:draftLow,stats};
+  const x={name,main:$('presetMain').value.trim(),start:parseInt($('presetStart').value,10)||0,low:draftLow,coop:draftCoop,stats};
   if(editingPreset===null)presets.push(x);else presets[editingPreset]=x;
   storePresets();$('preset').close();
 }
 $('newPreset').onclick=()=>openPreset(null);
 $('presetAdd').onclick=()=>statRow('','').focus();
-$('presetLow').onclick=()=>{draftLow=!draftLow;showLow()};
+$('presetLow').onclick=()=>{({low:draftLow,coop:draftCoop}=nextMode(draftLow,draftCoop));showLow()};
 $('presetSave').onclick=savePreset;
 $('presetDelete').onclick=()=>{
   if($('presetDelete').textContent==='Delete'){$('presetDelete').textContent='Tap again to delete';return}
@@ -413,6 +430,24 @@ $('pick').onclick=()=>{
 };
 $('msg').onclose=()=>{clearTimeout(spin);$('yes').disabled=false;$('msgBody').style.color=''};
 
+// click sound, generated here so it also works offline
+let audio=null,muted=false;
+try{muted=localStorage.getItem(KEY+'.muted')==='1'}catch(e){}
+function clickSound(){
+  if(muted)return;
+  try{
+    audio=audio||new AudioContext();
+    if(audio.state==='suspended')audio.resume();
+    const t=audio.currentTime,o=audio.createOscillator(),g=audio.createGain();
+    o.type='triangle';o.frequency.setValueAtTime(1800,t);o.frequency.exponentialRampToValueAtTime(500,t+.03);
+    g.gain.setValueAtTime(.35,t);g.gain.exponentialRampToValueAtTime(.001,t+.045);
+    o.connect(g).connect(audio.destination);o.start(t);o.stop(t+.05);
+  }catch(e){}
+}
+function showSound(){$('sound').textContent=muted?'Click sound: off':'Click sound: on'}
+$('sound').onclick=()=>{muted=!muted;try{localStorage.setItem(KEY+'.muted',muted?'1':'0')}catch(e){}showSound();clickSound()};
+showSound();
+document.addEventListener('click',e=>{const b=e.target.closest('button');if(b&&b.id!=='sound'&&!b.classList.contains('grip'))clickSound()},true);
 let lock=null;
 async function awake(){try{if(document.visibilityState==='visible'&&(!lock||lock.released))lock=await navigator.wakeLock.request('screen')}catch(e){}}
 document.addEventListener('visibilitychange',awake);
