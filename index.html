@@ -25,7 +25,7 @@ main{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:
 .btns{flex:0 0 clamp(48px,8vh,88px);display:grid;grid-template-columns:repeat(6,1fr);gap:5px;margin-top:8px}
 .btns button{padding:0}
 .tag{font-size:13px;color:#ffd54a;white-space:nowrap}
-nav{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:9px 0 calc(12px + env(safe-area-inset-bottom))}
+nav{display:flex;gap:8px;padding:9px 0 calc(12px + env(safe-area-inset-bottom))}
 .many{gap:6px}
 .many .card{min-height:92px;padding:6px 10px}
 .many .top{min-height:36px}
@@ -53,6 +53,14 @@ label{display:block;margin-bottom:4px;color:#aeb4c4}
 .line input{margin:0;min-width:0;font-size:17px}
 .line input[type=number]{width:84px;flex:none}
 .line button{flex:none}
+nav button{flex:1}
+#roomBar{min-height:34px;margin-bottom:6px;font-size:14px;background:#26345f}
+#pickList button{display:block;width:100%;text-align:left;margin-bottom:6px}
+.big.small{font-size:17px;font-weight:400;padding:4px 0 10px}
+div.score{display:flex;align-items:center;justify-content:flex-end}
+.stats div.name,div.name{display:flex;align-items:center}
+div.tile{border-radius:12px}
+#code{text-transform:uppercase;letter-spacing:4px;text-align:center}
 .empty{text-align:center;color:#9aa0b0;padding:64px 16px}
 dialog{margin:auto;width:min(92vw,400px);max-height:85vh;border:0;border-radius:20px;padding:18px;background:#1e212b;color:inherit}
 dialog::backdrop{background:#000a}
@@ -77,6 +85,7 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
   <button id="undo">Undo</button>
   <button id="menu" aria-label="Menu">☰</button>
 </header>
+<button id="roomBar" hidden></button>
 <main id="list"></main>
 <nav>
   <button id="add" class="primary">+ Player</button>
@@ -90,6 +99,7 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
   <div id="colors"></div>
   <div class="row" id="amountRow"><button type="button" id="sub">Subtract</button><button type="button" id="plus" class="primary">Add</button></div>
   <div class="row" id="nameRow"><button type="button" id="remove" class="danger">Remove</button><button type="button" id="save" class="primary">Save</button></div>
+  <div class="row" id="unlinkRow"><button type="button" id="unlink">Unlink their phone</button></div>
   <div class="row"><button>Cancel</button></div>
 </form></dialog>
 
@@ -98,6 +108,8 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
   <label for="gameName">Game name</label><input id="gameName" maxlength="30" autocomplete="off" placeholder="Score Tracker">
   <div class="row"><button type="button" id="mode"></button></div>
   <div class="row"><button type="button" id="sound"></button></div>
+  <h2 style="margin-top:18px">Play together</h2>
+  <div id="share"></div>
   <h2 style="margin-top:18px">Stats</h2>
   <div id="statList"></div>
   <div class="row"><button type="button" id="addStat">+ Add stat</button></div>
@@ -142,6 +154,20 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
   <div class="row"><button>Cancel</button></div>
 </form></dialog>
 
+<dialog id="joinBox"><form method="dialog">
+  <h2>Join shared game</h2>
+  <label for="code">Room code</label><input id="code" maxlength="5" autocomplete="off" autocapitalize="characters">
+  <div class="row"><button type="button" id="joinGo" class="primary">Join</button></div>
+  <div class="row"><button>Cancel</button></div>
+</form></dialog>
+
+<dialog id="pickBox"><form method="dialog">
+  <h2>Which player are you?</h2>
+  <div id="pickList"></div>
+  <div class="row"><button type="button" id="pickNew" class="primary">+ Add me as a new player</button></div>
+  <div class="row"><button>Just watch</button></div>
+</form></dialog>
+
 <dialog id="msg"><form method="dialog">
   <h2 id="msgTitle"></h2>
   <div class="big" id="msgBody"></div>
@@ -177,8 +203,9 @@ const BUILTIN=[
 ];
 try{past=JSON.parse(localStorage.getItem(KEY+'.undo'))||[]}catch(e){}
 
-function store(){try{localStorage.setItem(KEY,JSON.stringify(s));localStorage.setItem(KEY+'.undo',JSON.stringify(past))}catch(e){}}
-function change(fn,restoreName){past.push(JSON.stringify({...s,restoreName}));if(past.length>100)past.shift();fn();store();render()}
+function store(){if(guest())return;try{localStorage.setItem(KEY,JSON.stringify(s));localStorage.setItem(KEY+'.undo',JSON.stringify(past))}catch(e){}}
+function change(fn,restoreName,relative){
+  if(room)return sharedChange(fn,relative);past.push(JSON.stringify({...s,restoreName}));if(past.length>100)past.shift();fn();store();render()}
 function el(tag,cls,text,click){const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;if(click)e.onclick=click;return e}
 const getVal=(p,k)=>k==='score'?p.score:p.v[k];
 const statName=k=>k==='score'?mainName():s.stats.find(x=>x.id===k).name;
@@ -193,13 +220,13 @@ function note(id,k,d){
   f.timer=setTimeout(()=>{delete flashes[key];document.querySelector(`.flash[data-key="${key}"]`)?.remove()},2000);
 }
 function clearFlashes(){for(const k in flashes){clearTimeout(flashes[k].timer);delete flashes[k]}}
-function bump(id,k,d){note(id,k,d);change(()=>{const p=s.players.find(p=>p.id===id),n=getVal(p,k)+d;if(k==='score')p.score=n;else p.v[k]=n;s.log.unshift(`${p.name}${k==='score'&&!s.stats.length?'':' '+statName(k)} ${d>0?'+':''}${d} → ${n}`);s.log.length=Math.min(s.log.length,200)})}
+function bump(id,k,d){const who=s.players.find(p=>p.id===id);if(!who||!canEdit(who))return;note(id,k,d);change(()=>{const p=s.players.find(p=>p.id===id),n=getVal(p,k)+d;if(k==='score')p.score=n;else p.v[k]=n;s.log.unshift(`${p.name}${k==='score'&&!s.stats.length?'':' '+statName(k)} ${d>0?'+':''}${d} → ${n}`);s.log.length=Math.min(s.log.length,200)},false,true)}
 function tiles(p){
   const box=el('div','tiles'),keys=['score',...s.stats.map(x=>x.id)],spans=ROWS[keys.length].flatMap(n=>Array(n).fill(12/n));
   keys.forEach((k,i)=>{
     const on=selected(p)===k;
-    const t=el('button','tile','',()=>{if(on)openEdit('amount',p,k);else{sel[p.id]=k;render()}});
-    t.style.gridColumn='span '+spans[i];t.setAttribute('aria-pressed',on);
+    const edit=canEdit(p),t=edit?el('button','tile','',()=>{if(on)openEdit('amount',p,k);else{sel[p.id]=k;render()}}):el('div','tile');
+    t.style.gridColumn='span '+spans[i];if(edit)t.setAttribute('aria-pressed',on);
     t.append(el('small','',statName(k)),el('b','',getVal(p,k)));addFlash(t,p.id+':'+k);box.append(t);
   });
   return box;
@@ -236,7 +263,7 @@ $('stat').onclose=()=>$('more').showModal();
 for(const id of ['statName','statStart'])$(id).onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();saveStat()}};
 
 function showTitle(){$('title').textContent=document.title=s.name.trim()||'Score Tracker'}
-$('gameName').oninput=()=>{s.name=$('gameName').value;showTitle();store()};
+$('gameName').oninput=()=>{s.name=$('gameName').value;showTitle();store();if(room&&room.host)fb.set(roomRef(room.code,'game/name'),s.name)};
 $('gameName').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();e.target.blur()}};
 function render(){
   for(const p of s.players)p.v=p.v||{};
@@ -246,22 +273,33 @@ function render(){
   const scores=s.players.map(p=>p.score);
   const best=s.low?Math.min(...scores):Math.max(...scores);
   const contested=!s.coop&&new Set(scores).size>1;
-  if(!s.players.length)list.append(el('div','empty','Tap “+ Player” to get started.'));
+  if(!s.players.length)list.append(el('div','empty',guest()?'Waiting for players.':'Tap “+ Player” to get started.'));
   for(const p of s.players){
     const card=el('div','card');card.style.setProperty('--c',p.color);card.dataset.id=p.id;
     const top=el('div','top');
     const grip=el('button','grip','⠿');grip.setAttribute('aria-label','Drag to reorder '+p.name);grip.onpointerdown=e=>drag(e,card);
-    if(s.players.length>1)top.append(grip);
-    top.append(el('button','name',p.name,()=>openEdit('name',p)));
+    if(s.players.length>1&&!guest())top.append(grip);
+    const edit=canEdit(p);
+    top.append(edit?el('button','name',p.name,()=>openEdit('name',p)):el('div','name',p.name));
+    if(room&&p.owner===room.uid)top.append(el('span','tag','You'));
+    else if(room&&room.host&&p.owner)top.append(el('span','tag','📱'));
     if(contested&&p.score===best)top.append(el('span','tag','👑'));
-    if(!s.stats.length){const b=el('button','score',p.score,()=>openEdit('amount',p,'score'));addFlash(b,p.id+':score');top.append(b)}
+    if(!s.stats.length){const b=edit?el('button','score',p.score,()=>openEdit('amount',p,'score')):el('div','score',p.score);addFlash(b,p.id+':score');top.append(b)}
     const btns=el('div','btns');
     for(const d of [-10,-5,-1,1,5,10])btns.append(el('button','',(d>0?'+':'−')+Math.abs(d),()=>bump(p.id,selected(p),d)));
     card.append(top);if(s.stats.length)card.append(tiles(p));
-    card.append(btns);list.append(card);
+    if(edit)card.append(btns);list.append(card);
   }
-  $('undo').disabled=!past.length;
+  $('undo').disabled=room?!mine.length:!past.length;
   $('pick').disabled=s.players.length<2;
+  const g=guest();
+  $('pick').hidden=$('reset').hidden=$('mode').hidden=$('addStat').hidden=g;
+  $('add').hidden=g&&!!myPlayer();
+  $('add').textContent=g?'Pick my player':'+ Player';
+  document.querySelector('nav').hidden=g&&!!myPlayer();
+  $('gameName').disabled=g;
+  for(const b of $('statList').children)b.disabled=g;
+  renderRoom();
   $('mode').textContent=winText(s.low,s.coop);
   const log=$('log');log.textContent='';
   for(const line of s.log.length?s.log:['No scores yet.'])log.append(el('li','',line));
@@ -289,7 +327,7 @@ function drag(e,card){
     if(ev.pointerId!==id)return;
     removeEventListener('pointermove',move);removeEventListener('pointerup',end);removeEventListener('pointercancel',end);
     const order=[...list.children].map(n=>+n.dataset.id);
-    if(order.some((v,i)=>v!==s.players[i].id))change(()=>s.players.sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id)));
+    if(order.some((v,i)=>v!==s.players[i].id))change(()=>{s.players.sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id));reorder()});
     else render();
   };
   addEventListener('pointermove',move);addEventListener('pointerup',end);addEventListener('pointercancel',end);
@@ -304,6 +342,7 @@ function openEdit(kind,p,stat){
   f.placeholder=amount?'0':'Name';
   $('amountRow').hidden=!amount;$('nameRow').hidden=amount;
   $('remove').hidden=!p;
+  $('unlinkRow').hidden=amount||!(room&&room.host&&p&&p.owner);
   $('colors').hidden=amount;
   if(!amount){const used=s.players.map(q=>q.color);chosen=p?p.color:COLORS.find(c=>!used.includes(c))||COLORS[s.players.length%COLORS.length];paint()}
   $('edit').showModal();f.focus();f.select();
@@ -318,8 +357,7 @@ function saveName(){
   if(!name)return;
   $('edit').close();
   change(()=>{
-    if(target.id)Object.assign(s.players.find(p=>p.id===target.id),{name,color:chosen});
-    else s.players.push({id:s.next++,name,score:s.start,v:Object.fromEntries(s.stats.map(x=>[x.id,x.start])),color:chosen});
+    const p=s.players.find(p=>p.id===target.id);if(p)Object.assign(p,{name,color:chosen});
   });
 }
 $('plus').onclick=()=>apply(1);
@@ -327,17 +365,19 @@ $('sub').onclick=()=>apply(-1);
 $('save').onclick=saveName;
 $('field').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();target.kind==='amount'?apply(1):saveName()}};
 $('remove').onclick=()=>{$('edit').close();change(()=>{s.players=s.players.filter(p=>p.id!==target.id);if(s.first===target.id)s.first=null})};
-$('add').onclick=()=>change(()=>{
+function newPlayer(id){
   let n=1;while(s.players.some(p=>p.name===`Player ${n}`))n++;
   const used=s.players.map(p=>p.color);
-  s.players.push({id:s.next++,name:`Player ${n}`,score:s.start,v:Object.fromEntries(s.stats.map(x=>[x.id,x.start])),color:COLORS.find(c=>!used.includes(c))||COLORS[s.players.length%COLORS.length]});
-});
-$('undo').onclick=()=>{if(!past.length)return;clearFlashes();const prev=JSON.parse(past.pop());if(!prev.restoreName)prev.name=s.name;delete prev.restoreName;s=prev;store();render()};
+  return{id,name:`Player ${n}`,score:s.start,v:Object.fromEntries(s.stats.map(x=>[x.id,x.start])),order:Math.max(0,...s.players.map(p=>(p.order||0)+1)),color:COLORS.find(c=>!used.includes(c))||COLORS[s.players.length%COLORS.length]};
+}
+const reorder=()=>s.players.forEach((p,i)=>p.order=i);
+$('add').onclick=()=>guest()?openPicker():change(()=>s.players.push(newPlayer(s.next++)));
+$('undo').onclick=()=>{if(room)return sharedUndo();if(!past.length)return;clearFlashes();const prev=JSON.parse(past.pop());if(!prev.restoreName)prev.name=s.name;delete prev.restoreName;s=prev;store();render()};
 $('menu').onclick=()=>$('more').showModal();
 $('mode').onclick=()=>change(()=>Object.assign(s,nextMode(s.low,s.coop)));
 
 function show(title,body,ok,action,cancel){
-  $('msgTitle').textContent=title;$('msgBody').textContent=body;
+  $('msgTitle').textContent=title;$('msgBody').textContent=body;$('msgBody').classList.remove('small');
   $('yes').textContent=ok;$('no').hidden=!cancel;
   $('yes').onclick=()=>{$('msg').close();action&&action()};
   $('msg').showModal();
@@ -424,7 +464,7 @@ $('pick').onclick=()=>{
   const tick=()=>{
     const p=ps[i%ps.length];$('msgBody').textContent=p.name;$('msgBody').style.color=p.color;
     if(i<total){i++;spin=setTimeout(tick,60+220*(i/total)**3)}
-    else{$('yes').disabled=false;change(()=>{s.players=[...s.players.slice(winner),...s.players.slice(0,winner)]});$('list').scrollTop=0}
+    else{$('yes').disabled=false;change(()=>{const k=Math.max(0,s.players.findIndex(q=>q.id===p.id));s.players=[...s.players.slice(k),...s.players.slice(0,k)];reorder()});$('list').scrollTop=0}
   };
   tick();
 };
@@ -453,8 +493,201 @@ async function awake(){try{if(document.visibilityState==='visible'&&(!lock||lock
 document.addEventListener('visibilitychange',awake);
 document.addEventListener('click',awake);
 awake();
+// ---------- shared games (Firebase). Nothing here loads until you host or join. ----------
+const FIREBASE={apiKey:'AIzaSyD713guBBI906NEF0JssUIs1hUqOVuPXzA',authDomain:'score-tracker-21587.firebaseapp.com',databaseURL:'https://score-tracker-21587-default-rtdb.firebaseio.com',projectId:'score-tracker-21587',storageBucket:'score-tracker-21587.firebasestorage.app',messagingSenderId:'277547944769',appId:'1:277547944769:web:87137ee2d590b8f3cc6fc0'};
+const SDK='https://www.gstatic.com/firebasejs/13.4.0/';
+let fb=null,room=null,latest=null,unsub=null,mine=[],held=false,online=true,busy=false;
+const savedRoom=()=>{try{return localStorage.getItem(KEY+'.room')}catch(e){return null}};
+const saveRoom=c=>{try{c?localStorage.setItem(KEY+'.room',c):localStorage.removeItem(KEY+'.room')}catch(e){}};
+const guest=()=>!!room&&!room.host;
+const canEdit=p=>!room||room.host||room.all||p.owner===room.uid;
+const myPlayer=()=>room&&s.players.find(p=>p.owner===room.uid);
+const copy=x=>JSON.parse(JSON.stringify(x));
+const tell=(title,body)=>{if($('msg').open)$('msg').close();show(title,body,'OK');$('msgBody').classList.add('small')};
+
+async function connect(){
+  if(!fb){
+    const [app,auth,db]=await Promise.all(['app','auth','database'].map(n=>import(`${SDK}firebase-${n}.js`)));
+    const a=app.initializeApp(FIREBASE);
+    fb={...db,auth:auth.getAuth(a),signIn:auth.signInAnonymously,db:db.getDatabase(a)};
+    fb.onValue(fb.ref(fb.db,'.info/connected'),snap=>{online=!!snap.val();renderRoom()});
+  }
+  await fb.auth.authStateReady();
+  if(!fb.auth.currentUser)await fb.signIn(fb.auth);
+  return fb.auth.currentUser.uid;
+}
+const roomRef=(code,path)=>fb.ref(fb.db,`rooms/${code}${path?'/'+path:''}`);
+
+// only what everyone shares; history, undo, sound and presets stay on each phone
+function playerData(p){
+  const d={name:p.name,color:p.color,score:p.score,order:p.order||0};
+  if(p.owner)d.owner=p.owner;
+  if(Object.keys(p.v||{}).length)d.v={...p.v};
+  return d;
+}
+const gameData=()=>({name:s.name,main:s.main,low:s.low,coop:s.coop,start:s.start,stats:copy(s.stats)});
+function flat(){return copy({game:gameData(),players:Object.fromEntries(s.players.map(p=>['p'+p.id,playerData(p)]))})}
+function fromRoom(data){
+  const g=data.game||{};
+  const stats=Object.values(g.stats||{}).map(t=>({id:String(t.id).replace(/\W/g,''),name:String(t.name),start:Number(t.start)||0}));
+  const players=Object.entries(data.players||{}).filter(([,p])=>p&&p.name).map(([k,p])=>({
+    id:Number(k.slice(1)),name:String(p.name),color:COLORS.includes(p.color)?p.color:COLORS[9],score:Number(p.score)||0,order:Number(p.order)||0,owner:p.owner||null,
+    v:Object.fromEntries(stats.map(t=>[t.id,Number(p.v?.[t.id]??t.start)||0]))
+  })).sort((a,b)=>a.order-b.order||a.id-b.id);
+  return{name:String(g.name||''),main:String(g.main||''),low:!!g.low,coop:!!g.coop,start:Number(g.start)||0,stats,players,
+    next:Math.max(s.next,...players.filter(p=>p.id<1000).map(p=>p.id+1)),
+    nextStat:Math.max(s.nextStat,...stats.map(t=>Number(t.id.slice(1))+1||1))};
+}
+function diff(a,b,relative){
+  const out=[],same=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
+  const add=(path,before,after,numeric)=>{
+    if(same(before,after))return;
+    // taps are sent as "+5", so two phones tapping at once both count
+    out.push(numeric&&relative&&typeof before==='number'&&typeof after==='number'?{path,delta:after-before}:{path,before,after});
+  };
+  for(const k in b.game)add('game/'+k,a.game[k],b.game[k]);
+  for(const k of new Set([...Object.keys(a.players),...Object.keys(b.players)])){
+    const x=a.players[k],y=b.players[k],base='players/'+k;
+    if(!x||!y){add(base,x,y);continue}
+    for(const f of ['name','color','score','order','owner'])add(`${base}/${f}`,x[f],y[f],f==='score');
+    for(const f of new Set([...Object.keys(x.v||{}),...Object.keys(y.v||{})]))add(`${base}/v/${f}`,x.v?.[f],y.v?.[f],true);
+  }
+  return out;
+}
+function send(changes,back){
+  if(!changes.length)return;
+  const u={};
+  for(const c of changes)u[c.path]=c.delta!==undefined?fb.increment(back?-c.delta:c.delta):((back?c.before:c.after)??null);
+  fb.update(roomRef(room.code),u).catch(()=>tell('Not saved',"That change wasn't allowed."));
+}
+function sharedChange(fn,relative){
+  const before=flat();fn();
+  const changes=diff(before,flat(),relative);
+  if(changes.length){mine.push(changes);if(mine.length>100)mine.shift()}
+  send(changes);store();render();
+}
+// undo only reverses what this phone did, so it can't wipe out someone else's taps
+function sharedUndo(){
+  const changes=(mine.pop()||[]).filter(c=>{
+    const m=c.path.match(/^players\/p(\d+)(\/.*)?$/);
+    if(!m)return room.host;
+    const p=s.players.find(q=>q.id===Number(m[1]));
+    return p?canEdit(p):!m[2];
+  });
+  clearFlashes();send(changes,true);render();
+}
+
+function flush(){
+  if(!room||!latest||held)return;
+  room.all=!!latest.all;
+  Object.assign(s,fromRoom(latest));
+  store();render();
+}
+// don't redraw under a finger, or the tap (or drag) would be lost
+$('list').addEventListener('pointerdown',()=>held=true,true);
+for(const t of ['pointerup','pointercancel'])addEventListener(t,()=>{if(held){held=false;setTimeout(flush)}},true);
+
+function enter(code,uid,host,data){
+  room={code,uid,host,all:false};latest=data;mine=[];saveRoom(code);
+  unsub=fb.onValue(roomRef(code),snap=>{
+    if(!snap.exists()){const was=guest();leaveLocal();if(was)tell('Game ended','The host ended the shared game.');return}
+    latest=snap.val();flush();
+  },()=>{leaveLocal();tell('Disconnected',"Couldn't read the shared game.")});
+  flush();render();
+}
+function leaveLocal(){
+  if(unsub)unsub();unsub=null;
+  const wasGuest=guest();room=null;latest=null;mine=[];saveRoom(null);
+  clearFlashes();
+  if(wasGuest){ // bring back this phone's own game
+    try{Object.assign(s,JSON.parse(localStorage.getItem(KEY))||{players:[],log:[],stats:[],start:0,name:'',main:'',coop:false,low:false});past=JSON.parse(localStorage.getItem(KEY+'.undo'))||[]}catch(e){}
+  }else{s.players.forEach(p=>{delete p.owner});past=[];store()}
+  for(const id of ['pickBox','more'])if($(id).open)$(id).close();
+  render();
+}
+async function attempt(job){
+  if(busy)return;busy=true;renderRoom();
+  try{await job()}
+  catch(e){tell("Couldn't connect",`Check your internet and Firebase setup. (${e.code||e.message})`)}
+  busy=false;render();
+}
+const hostGame=()=>attempt(async()=>{
+  const uid=await connect(),abc='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const code=Array.from(crypto.getRandomValues(new Uint8Array(5)),n=>abc[n%32]).join('');
+  s.players.forEach((p,i)=>{p.order=i;delete p.owner});
+  await fb.set(roomRef(code),{host:uid,created:fb.serverTimestamp(),all:false,...flat()});
+  past=[];enter(code,uid,true,null);
+});
+const joinGame=code=>attempt(async()=>{
+  const uid=await connect(),snap=await fb.get(roomRef(code));
+  if(!snap.exists()){tell('No game found',`There's no shared game with code ${code}.`);return}
+  if($('more').open)$('more').close();
+  enter(code,uid,snap.val().host===uid,snap.val());
+  if(guest()&&!myPlayer())openPicker();
+});
+const resume=()=>{const code=savedRoom();if(code&&!room)return attempt(async()=>{
+  const uid=await connect(),snap=await fb.get(roomRef(code));
+  if(!snap.exists()){saveRoom(null);return}
+  enter(code,uid,snap.val().host===uid,snap.val());
+})};
+
+function openPicker(){
+  const box=$('pickList');box.textContent='';
+  for(const p of s.players.filter(p=>!p.owner)){
+    const b=el('button','load',p.name,()=>{$('pickBox').close();sharedChange(()=>{const q=s.players.find(q=>q.id===p.id);if(q)q.owner=room.uid})});
+    b.type='button';b.style.borderLeft=`10px solid ${p.color}`;box.append(b);
+  }
+  $('pickBox').showModal();
+}
+$('pickNew').onclick=()=>{
+  $('pickBox').close();
+  sharedChange(()=>{const p=newPlayer(1000+crypto.getRandomValues(new Uint32Array(1))[0]%1e9);p.owner=room.uid;s.players.push(p)});
+};
+async function invite(){
+  const url=`${location.origin}${location.pathname}?room=${room.code}`;
+  try{if(navigator.share)await navigator.share({title:'Join my game',text:`Join my game. Code: ${room.code}`,url});
+  else{await navigator.clipboard.writeText(url);tell('Link copied',url)}}catch(e){}
+}
+function openJoin(code){$('code').value=code||'';if($('more').open)$('more').close();$('joinBox').showModal();$('code').focus()}
+function submitCode(){
+  const code=$('code').value.trim().toUpperCase();
+  if(!/^[A-Z0-9]{5}$/.test(code)){$('code').focus();return}
+  $('joinBox').close();joinGame(code);
+}
+$('joinGo').onclick=submitCode;
+$('code').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();submitCode()}};
+$('unlink').onclick=()=>{$('edit').close();change(()=>{const p=s.players.find(p=>p.id===target.id);if(p)delete p.owner})};
+
+function renderRoom(){
+  const bar=$('roomBar');bar.hidden=!room&&!savedRoom();
+  bar.textContent=room?`Room ${room.code} · ${room.host?'Hosting':'Joined'}${online?'':' · offline'}`:busy?'Connecting…':'Not connected to your shared game';
+  const box=$('share');box.textContent='';
+  const button=(text,action,cls)=>{const row=el('div','row'),b=el('button',cls||'',text,action);b.type='button';b.disabled=busy;row.append(b);box.append(row)};
+  if(room){
+    box.append(el('div','note',`Room code: ${room.code}`));
+    button('Invite players',invite,'primary');
+    if(room.host){
+      button(room.all?'Who can edit: anyone':'Who can edit: own player only',()=>fb.set(roomRef(room.code,'all'),!room.all));
+      button('End shared game',async()=>{const code=room.code;unsub();unsub=null;leaveLocal();try{await fb.remove(roomRef(code))}catch(e){}},'danger');
+    }else button('Leave game',async()=>{
+      const p=myPlayer();if(p)fb.set(roomRef(room.code,`players/p${p.id}/owner`),null).catch(()=>{});
+      leaveLocal();
+    },'danger');
+  }else if(savedRoom()){
+    button('Reconnect',resume,'primary');
+    button('Forget shared game',()=>{saveRoom(null);render()});
+  }else{
+    button('Host shared game',hostGame);
+    button('Join shared game',()=>openJoin());
+  }
+}
+$('roomBar').onclick=()=>$('more').showModal();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 render();
+const invited=new URLSearchParams(location.search).get('room');
+if(invited){history.replaceState(null,'',location.pathname);if(!savedRoom())openJoin(invited.slice(0,5).toUpperCase())}
+resume();
+addEventListener('online',resume);
 </script>
 </body>
 </html>
