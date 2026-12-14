@@ -165,7 +165,7 @@ input{width:100%;font:inherit;font-size:20px;padding:12px;border-radius:12px;bor
   <h2>Which player are you?</h2>
   <div id="pickList"></div>
   <div class="row"><button type="button" id="pickNew" class="primary">+ Add me as a new player</button></div>
-  <div class="row"><button>Just watch</button></div>
+  <div class="row"><button id="pickSkip">Just watch</button></div>
 </form></dialog>
 
 <dialog id="msg"><form method="dialog">
@@ -342,7 +342,7 @@ function openEdit(kind,p,stat){
   f.placeholder=amount?'0':'Name';
   $('amountRow').hidden=!amount;$('nameRow').hidden=amount;
   $('remove').hidden=!p;
-  $('unlinkRow').hidden=amount||!(room&&room.host&&p&&p.owner);
+  $('unlinkRow').hidden=amount||!(room&&room.host&&p&&p.owner&&p.owner!==room.uid);
   $('colors').hidden=amount;
   if(!amount){const used=s.players.map(q=>q.color);chosen=p?p.color:COLORS.find(c=>!used.includes(c))||COLORS[s.players.length%COLORS.length];paint()}
   $('edit').showModal();f.focus();f.select();
@@ -616,7 +616,8 @@ const hostGame=()=>attempt(async()=>{
   const code=Array.from(crypto.getRandomValues(new Uint8Array(5)),n=>abc[n%32]).join('');
   s.players.forEach((p,i)=>{p.order=i;delete p.owner});
   await fb.set(roomRef(code),{host:uid,created:fb.serverTimestamp(),all:false,...flat()});
-  past=[];enter(code,uid,true,null);
+  past=[];enter(code,uid,true,flat());
+  openPicker();
 });
 const joinGame=code=>attempt(async()=>{
   const uid=await connect(),snap=await fb.get(roomRef(code));
@@ -631,17 +632,20 @@ const resume=()=>{const code=savedRoom();if(code&&!room)return attempt(async()=>
   enter(code,uid,snap.val().host===uid,snap.val());
 })};
 
+const releaseMine=()=>s.players.forEach(p=>{if(p.owner===room.uid)delete p.owner});
 function openPicker(){
+  if($('more').open)$('more').close();
   const box=$('pickList');box.textContent='';
-  for(const p of s.players.filter(p=>!p.owner)){
-    const b=el('button','load',p.name,()=>{$('pickBox').close();sharedChange(()=>{const q=s.players.find(q=>q.id===p.id);if(q)q.owner=room.uid})});
+  $('pickSkip').textContent=room.host?"I'm not playing":'Just watch';
+  for(const p of s.players.filter(p=>!p.owner||p.owner===room.uid)){
+    const b=el('button','load',p.name,()=>{$('pickBox').close();sharedChange(()=>{const q=s.players.find(q=>q.id===p.id);if(q&&(!q.owner||q.owner===room.uid)){releaseMine();q.owner=room.uid}})});
     b.type='button';b.style.borderLeft=`10px solid ${p.color}`;box.append(b);
   }
   $('pickBox').showModal();
 }
 $('pickNew').onclick=()=>{
   $('pickBox').close();
-  sharedChange(()=>{const p=newPlayer(1000+crypto.getRandomValues(new Uint32Array(1))[0]%1e9);p.owner=room.uid;s.players.push(p)});
+  sharedChange(()=>{const p=newPlayer(1000+crypto.getRandomValues(new Uint32Array(1))[0]%1e9);releaseMine();p.owner=room.uid;s.players.push(p)});
 };
 async function invite(){
   const url=`${location.origin}${location.pathname}?room=${room.code}`;
@@ -667,6 +671,7 @@ function renderRoom(){
     box.append(el('div','note',`Room code: ${room.code}`));
     button('Invite players',invite,'primary');
     if(room.host){
+      button(myPlayer()?`I'm playing as ${myPlayer().name}`:'Choose which player I am',openPicker);
       button(room.all?'Who can edit: anyone':'Who can edit: own player only',()=>fb.set(roomRef(room.code,'all'),!room.all));
       button('End shared game',async()=>{const code=room.code;unsub();unsub=null;leaveLocal();try{await fb.remove(roomRef(code))}catch(e){}},'danger');
     }else button('Leave game',async()=>{
